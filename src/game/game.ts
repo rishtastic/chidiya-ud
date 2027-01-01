@@ -1,6 +1,6 @@
 import { itemLists } from './items/lists'
 import type { Leaderboard, ScoreSubmission } from './global-leaderboard'
-import type { Candidate } from './types'
+import type { Candidate, GameMode } from './types'
 import { bolo, selectRandom } from './utils'
 import { currentAccount, endGuestSession, loadPublishedItems, login } from '../site/api'
 
@@ -30,7 +30,8 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
 
     let state: ScreenState = 'ready'
     let playerName = ''
-    let playerPassword = ''
+    let mode: GameMode = 'classic'
+    let selectedMode: GameMode = 'classic'
     let itemPool: Candidate[] = []
     let selectedLanguages: Array<keyof typeof itemLists> = []
     let guestRound = false
@@ -59,7 +60,14 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
     }
 
     const prepareItemPool = async () => {
-        const lists = websiteMode ? await loadPublishedItems() : itemLists
+        const lists = websiteMode ? await loadPublishedItems(mode) : itemLists
+        if (websiteMode && mode === 'kid') {
+            const emptyLanguages = selectedLanguages.filter((language) => lists[language].length === 0)
+            if (emptyLanguages.length) {
+                const names = emptyLanguages.map((language) => language === 'english' ? 'English' : 'Hindi')
+                throw new Error(`No Kid Mode items are published for ${names.join(' or ')} yet. Choose an available language or play Classic.`)
+            }
+        }
         itemPool = selectedLanguages.flatMap((language) => lists[language])
         if (itemPool.length === 0) throw new Error('No published items are available for those languages.')
     }
@@ -70,7 +78,6 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
 
     const renderReady = () => {
         state = 'ready'
-        playerPassword = ''
         holding = false
         clearTimer()
         game.dataset.state = state
@@ -87,6 +94,27 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
         }
 
         if (websiteMode && currentAccount()) input.value = currentAccount()!.username
+
+        if (websiteMode) {
+            const picker = document.createElement('fieldset')
+            picker.className = 'language-picker'
+            picker.innerHTML = `
+                <legend>Game mode</legend>
+                <label><input type="radio" name="mode" value="classic" /> Classic</label>
+                <label><input type="radio" name="mode" value="kid" /> Kid Mode</label>
+            `
+            form.querySelector('fieldset')?.before(picker)
+            picker.querySelector<HTMLInputElement>(`input[value="${selectedMode}"]`)!.checked = true
+            picker.addEventListener('change', () => {
+                if (startButton.disabled) {
+                    picker.querySelector<HTMLInputElement>(`input[value="${selectedMode}"]`)!.checked = true
+                    return
+                }
+                selectedMode = new FormData(form).get('mode') === 'kid' ? 'kid' : 'classic'
+                error.textContent = ''
+                void globalLeaderboard?.refresh(selectedMode)
+            })
+        }
 
         let nameCheckTimer: ReturnType<typeof setTimeout> | undefined
         let nameCheckVersion = 0
@@ -129,6 +157,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
                 error.textContent = 'Choose at least one item language.'
                 return
             }
+            mode = selectedMode
             let authenticatedSession: Promise<string | null> | undefined
             if (websiteMode) {
                 startButton.disabled = true
@@ -162,7 +191,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
                     password.disabled = false
                     return
                 }
-                const sessionID = await globalLeaderboard?.startSession(name)
+                const sessionID = await globalLeaderboard?.startSession(name, mode)
                 startButton.disabled = false
                 input.disabled = false
                 password.disabled = false
@@ -171,7 +200,6 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
                     if (required) password.focus()
                     return
                 }
-                playerPassword = ''
                 authenticatedSession = Promise.resolve(sessionID)
             } else {
                 await prepareItemPool()
@@ -213,13 +241,15 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
         }
     }
 
+    const startingTime = () => mode === 'kid' ? 2500 : initialResponseTime
+
     const currentResponseTime = () => Math.max(
         minimumResponseTime,
-        initialResponseTime - score * responseTimeStep,
+        startingTime() - score * responseTimeStep,
     )
 
     const currentSpeechRate = () => 1 + (
-        (initialResponseTime - currentResponseTime()) / (initialResponseTime - minimumResponseTime)
+        (startingTime() - currentResponseTime()) / (startingTime() - minimumResponseTime)
     ) * 0.75
 
     const updatePrompt = (text: string, isGuidance = false) => {
@@ -290,29 +320,33 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
 
     const startLeaderboardRound = (session?: Promise<string | null>) => {
         roundStartedAt = performance.now()
-        leaderboardSession = session ?? globalLeaderboard?.startSession(playerName, playerPassword || undefined)
+        leaderboardSession = session ?? globalLeaderboard?.startSession(playerName, mode)
     }
 
     const submitGlobalScore = () => {
         const session = leaderboardSession
+        const finishedScore = score
         const durationMs = Math.round(performance.now() - roundStartedAt)
         if (!globalLeaderboard || !session || score <= 0) {
             return
         }
         void session
-            .then((sessionID) => sessionID ? globalLeaderboard.submitScore(sessionID, score, durationMs) : null)
+            .then((sessionID) => sessionID ? globalLeaderboard.submitScore(sessionID, finishedScore, durationMs) : null)
             .then(async (submission) => {
                 const remainingLoaderTime = minimumRankLoadingMs - (performance.now() - rankLoaderStartedAt)
                 if (remainingLoaderTime > 0) {
                     await new Promise<void>((resolve) => window.setTimeout(resolve, remainingLoaderTime))
                 }
+                if (leaderboardSession !== session || state !== 'result') return
                 if (submission) {
                     renderGlobalRank(submission)
                     return globalLeaderboard.refresh()
                 }
                 renderGlobalRankUnavailable()
                 return undefined
-            }).catch(renderGlobalRankUnavailable)
+            }).catch(() => {
+                if (leaderboardSession === session && state === 'result') renderGlobalRankUnavailable()
+            })
     }
 
     const renderGlobalRank = (submission: ScoreSubmission) => {
@@ -523,7 +557,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
                     button.disabled = false
                     return
                 }
-                const sessionID = await globalLeaderboard?.startSession(playerName, playerPassword || undefined)
+                const sessionID = await globalLeaderboard?.startSession(playerName, mode)
                 button.disabled = false
                 if (!sessionID) {
                     content.querySelector<HTMLElement>('#replay-error')!.textContent = globalLeaderboard?.getLastError?.() ?? 'Could not start another game.'
@@ -532,7 +566,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
                 authenticatedSession = Promise.resolve(sessionID)
             }
             score = 0
-            guestRound = websiteMode && !playerPassword && playerName.toLowerCase() !== currentAccount()?.username.toLowerCase()
+            guestRound = websiteMode && playerName.toLowerCase() !== currentAccount()?.username.toLowerCase()
             currentObject = selectRandom(itemPool)
             startLeaderboardRound(authenticatedSession)
             renderPlaying('Place your finger on the table to begin')
@@ -607,7 +641,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
         content.innerHTML = `
           <div class="play-content">
             <div class="game-status" aria-label="Current game status">
-              <p>Player <strong>${escapeHtml(playerName)}</strong></p>
+              <p>${websiteMode && mode === 'kid' ? 'Kid Mode · ' : ''}Player <strong>${escapeHtml(playerName)}</strong></p>
               <p>Score <strong id="score-value">00</strong></p>
             </div>
             <div class="prompt-wrap">

@@ -12,18 +12,23 @@ const status = document.querySelector<HTMLElement>('#board-status')!
 const pageLabel = document.querySelector<HTMLElement>('#board-page')!
 const previous = document.querySelector<HTMLButtonElement>('#board-previous')!
 const next = document.querySelector<HTMLButtonElement>('#board-next')!
+const mode = document.querySelector<HTMLSelectElement>('#board-mode')!
 const initial = new URLSearchParams(location.search)
 input.value = initial.get('search') ?? ''
+mode.value = initial.get('mode') === 'kid' ? 'kid' : 'classic'
+let loadVersion = 0
 let page = Math.max(1, Number(initial.get('page')) || 1)
 
 async function load(): Promise<void> {
+    const version = ++loadVersion
     const search = input.value.trim()
-    const params = new URLSearchParams({ search, page: String(page) })
+    rows.replaceChildren()
+    const params = new URLSearchParams({ mode: mode.value, search, page: String(page) })
     history.replaceState(null, '', `${location.pathname}?${params}`)
     status.textContent = 'Loading scores…'
     try {
         const result = await request<ScorePage>(`/scores/all?${params}`)
-        rows.replaceChildren()
+        if (version !== loadVersion) return
         for (const score of result.scores) {
             const row = rows.insertRow()
             const rank = row.insertCell()
@@ -38,6 +43,7 @@ async function load(): Promise<void> {
         previous.disabled = page === 1
         next.disabled = page * result.pageSize >= result.total
     } catch (cause) {
+        if (version !== loadVersion) return
         status.textContent = cause instanceof Error ? cause.message : 'Could not load scores.'
         rows.replaceChildren()
         previous.disabled = true
@@ -45,6 +51,7 @@ async function load(): Promise<void> {
     }
 }
 
+mode.addEventListener('change', () => { page = 1; void load() })
 form.addEventListener('submit', (event) => { event.preventDefault(); page = 1; void load() })
 previous.addEventListener('click', () => { page -= 1; void load() })
 next.addEventListener('click', () => { page += 1; void load() })

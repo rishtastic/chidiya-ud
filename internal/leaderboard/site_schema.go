@@ -104,6 +104,10 @@ func migrateSite(db *sql.DB) error {
 	for _, column := range []struct{ table, name, definition string }{
 		{"auth_sessions", "is_super_admin", "INTEGER NOT NULL DEFAULT 0"},
 		{"auth_sessions", "admin_username", "TEXT NOT NULL DEFAULT ''"},
+		{"sessions", "mode", "TEXT NOT NULL DEFAULT 'classic' CHECK(mode IN ('classic', 'kid'))"},
+		{"scores", "mode", "TEXT NOT NULL DEFAULT 'classic' CHECK(mode IN ('classic', 'kid'))"},
+		{"items", "kid_mode", "INTEGER NOT NULL DEFAULT 0"},
+		{"item_drafts", "kid_mode", "INTEGER NOT NULL DEFAULT 0"},
 		{"sessions", "account_id", "INTEGER REFERENCES accounts(id)"},
 		{"sessions", "guest_session_hash", "TEXT REFERENCES guest_sessions(token_hash)"},
 		{"scores", "account_id", "INTEGER REFERENCES accounts(id)"},
@@ -113,7 +117,7 @@ func migrateSite(db *sql.DB) error {
 			return err
 		}
 	}
-	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS scores_account ON scores(account_id); CREATE INDEX IF NOT EXISTS scores_guest ON scores(guest_session_hash)`); err != nil {
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS scores_mode_ranking ON scores(mode, score DESC, created_at ASC); CREATE INDEX IF NOT EXISTS scores_account ON scores(account_id); CREATE INDEX IF NOT EXISTS scores_guest ON scores(guest_session_hash)`); err != nil {
 		return err
 	}
 	var count int

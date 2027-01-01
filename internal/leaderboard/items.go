@@ -17,6 +17,7 @@ type gameItem struct {
 	CanFly      bool   `json:"canFly"`
 	Explanation string `json:"explanation"`
 	Active      bool   `json:"active"`
+	KidMode     bool   `json:"kidMode,omitempty"`
 }
 
 type adminItem struct {
@@ -31,6 +32,7 @@ type itemInput struct {
 	CanFly      bool   `json:"canFly"`
 	Explanation string `json:"explanation"`
 	Active      bool   `json:"active"`
+	KidMode     bool   `json:"kidMode,omitempty"`
 }
 
 func (input *itemInput) validate() error {
@@ -54,7 +56,12 @@ func (input *itemInput) validate() error {
 }
 
 func (s *server) listPublishedItems(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.QueryContext(r.Context(), `SELECT id, language, name, spoken, can_fly, explanation FROM items WHERE active = 1 ORDER BY sort_order, id`)
+	mode := gameMode(r.URL.Query().Get("mode"))
+	if mode == "" {
+		writeError(w, http.StatusBadRequest, "Choose a valid game mode.")
+		return
+	}
+	rows, err := s.db.QueryContext(r.Context(), `SELECT id, language, name, spoken, can_fly, explanation FROM items WHERE active = 1 AND (? OR kid_mode = 1) ORDER BY sort_order, id`, mode == "classic")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not load items.")
 		return
@@ -81,7 +88,7 @@ func (s *server) adminListItems(w http.ResponseWriter, r *http.Request) {
 	if s.requirePrincipal(w, r, "content") == nil {
 		return
 	}
-	rows, err := s.db.QueryContext(r.Context(), `SELECT i.id, i.language, i.name, i.spoken, i.can_fly, i.explanation, i.active, d.language, d.name, d.spoken, d.can_fly, d.explanation, d.active FROM items i LEFT JOIN item_drafts d ON d.item_id = i.id ORDER BY i.sort_order, i.id`)
+	rows, err := s.db.QueryContext(r.Context(), `SELECT i.id, i.language, i.name, i.spoken, i.can_fly, i.explanation, i.active, i.kid_mode, d.language, d.name, d.spoken, d.can_fly, d.explanation, d.active, d.kid_mode FROM items i LEFT JOIN item_drafts d ON d.item_id = i.id ORDER BY i.sort_order, i.id`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not load items.")
 		return
@@ -91,13 +98,13 @@ func (s *server) adminListItems(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item adminItem
 		var language, name, spoken, explanation sql.NullString
-		var canFly, active sql.NullBool
-		if err := rows.Scan(&item.ID, &item.Language, &item.Name, &item.Spoken, &item.CanFly, &item.Explanation, &item.Active, &language, &name, &spoken, &canFly, &explanation, &active); err != nil {
+		var canFly, active, kidMode sql.NullBool
+		if err := rows.Scan(&item.ID, &item.Language, &item.Name, &item.Spoken, &item.CanFly, &item.Explanation, &item.Active, &item.KidMode, &language, &name, &spoken, &canFly, &explanation, &active, &kidMode); err != nil {
 			writeError(w, http.StatusInternalServerError, "Could not load items.")
 			return
 		}
 		if language.Valid {
-			item.Draft = &gameItem{ID: item.ID, Language: language.String, Name: name.String, Spoken: spoken.String, CanFly: canFly.Bool, Explanation: explanation.String, Active: active.Bool}
+			item.Draft = &gameItem{ID: item.ID, Language: language.String, Name: name.String, Spoken: spoken.String, CanFly: canFly.Bool, Explanation: explanation.String, Active: active.Bool, KidMode: kidMode.Bool}
 		}
 		items = append(items, item)
 	}
@@ -144,7 +151,7 @@ func (s *server) adminCreateItem(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "Could not create item.")
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(), `INSERT INTO item_drafts(item_id, language, name, spoken, can_fly, explanation, active, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, id, input.Language, input.Name, input.Spoken, input.CanFly, input.Explanation, input.Active, now); err != nil {
+	if _, err := tx.ExecContext(r.Context(), `INSERT INTO item_drafts(item_id, language, name, spoken, can_fly, explanation, active, kid_mode, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, input.Language, input.Name, input.Spoken, input.CanFly, input.Explanation, input.Active, input.KidMode, now); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not create item.")
 		return
 	}
@@ -190,7 +197,7 @@ func (s *server) adminSaveItemDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UnixMilli()
-	_, err = tx.ExecContext(r.Context(), `INSERT INTO item_drafts(item_id, language, name, spoken, can_fly, explanation, active, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET language=excluded.language, name=excluded.name, spoken=excluded.spoken, can_fly=excluded.can_fly, explanation=excluded.explanation, active=excluded.active, updated_at=excluded.updated_at`, id, input.Language, input.Name, input.Spoken, input.CanFly, input.Explanation, input.Active, now)
+	_, err = tx.ExecContext(r.Context(), `INSERT INTO item_drafts(item_id, language, name, spoken, can_fly, explanation, active, kid_mode, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET language=excluded.language, name=excluded.name, spoken=excluded.spoken, can_fly=excluded.can_fly, explanation=excluded.explanation, active=excluded.active, kid_mode=excluded.kid_mode, updated_at=excluded.updated_at`, id, input.Language, input.Name, input.Spoken, input.CanFly, input.Explanation, input.Active, input.KidMode, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not save draft.")
 		return
@@ -230,7 +237,7 @@ func (s *server) adminPublishItem(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var draft itemInput
-	err = tx.QueryRowContext(r.Context(), `SELECT language, name, spoken, can_fly, explanation, active FROM item_drafts WHERE item_id = ?`, id).Scan(&draft.Language, &draft.Name, &draft.Spoken, &draft.CanFly, &draft.Explanation, &draft.Active)
+	err = tx.QueryRowContext(r.Context(), `SELECT language, name, spoken, can_fly, explanation, active, kid_mode FROM item_drafts WHERE item_id = ?`, id).Scan(&draft.Language, &draft.Name, &draft.Spoken, &draft.CanFly, &draft.Explanation, &draft.Active, &draft.KidMode)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "No draft to publish.")
 		return
@@ -260,7 +267,7 @@ func (s *server) adminPublishItem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	now := time.Now().UnixMilli()
-	if _, err := tx.ExecContext(r.Context(), `UPDATE items SET language=?, name=?, spoken=?, can_fly=?, explanation=?, active=?, updated_at=? WHERE id=?`, draft.Language, draft.Name, draft.Spoken, draft.CanFly, draft.Explanation, draft.Active, now, id); err != nil {
+	if _, err := tx.ExecContext(r.Context(), `UPDATE items SET language=?, name=?, spoken=?, can_fly=?, explanation=?, active=?, kid_mode=?, updated_at=? WHERE id=?`, draft.Language, draft.Name, draft.Spoken, draft.CanFly, draft.Explanation, draft.Active, draft.KidMode, now, id); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not publish item.")
 		return
 	}

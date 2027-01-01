@@ -1,4 +1,4 @@
-import type { Candidate } from '../game/types'
+import type { Candidate, GameMode } from '../game/types'
 
 export interface Account {
     username: string
@@ -66,8 +66,8 @@ export async function endGuestSession(): Promise<void> {
     await request('/guest/end', 'POST', {})
 }
 
-export async function loadPublishedItems(): Promise<Record<'english' | 'hindi', Candidate[]>> {
-    const data = await request<{ items: Array<Candidate & { language: 'english' | 'hindi' }> }>('/items')
+export async function loadPublishedItems(mode: GameMode): Promise<Record<'english' | 'hindi', Candidate[]>> {
+    const data = await request<{ items: Array<Candidate & { language: 'english' | 'hindi' }> }>(`/items?mode=${mode}`)
     const lists: Record<'english' | 'hindi', Candidate[]> = { english: [], hindi: [] }
     data.items.forEach((item) => {
         if (item.language in lists) lists[item.language].push(item)

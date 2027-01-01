@@ -1,3 +1,5 @@
+import type { GameMode } from './types'
+
 export interface GlobalLeaderboardScore {
     player: string
     score: number
@@ -30,9 +32,9 @@ export interface RankedLeaderboardScore {
 
 export interface Leaderboard {
     requiresPassword(player: string): Promise<boolean | null>
-    startSession(player: string, password?: string): Promise<string | null>
+    startSession(player: string, mode?: GameMode): Promise<string | null>
     submitScore(sessionId: string, score: number, durationMs: number): Promise<ScoreSubmission | null>
-    refresh(): Promise<void>
+    refresh(mode?: GameMode): Promise<void>
     getLastError?(): string
 }
 
@@ -61,13 +63,13 @@ export default class GlobalLeaderboard {
         }
     }
 
-    async startSession(player: string, password?: string): Promise<string | null> {
+    async startSession(player: string, mode: GameMode = 'classic'): Promise<string | null> {
         this.lastError = ''
         try {
             const response = await fetch(`${apiBase}/sessions`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(password ? { player, password } : { player }),
+                body: JSON.stringify({ player, mode }),
             })
             if (!response.ok) {
                 const data = await response.json() as { error?: string }
@@ -102,20 +104,26 @@ export default class GlobalLeaderboard {
         }
     }
 
-    async refresh(): Promise<void> {
+    private boardMode: GameMode = 'classic'
+    private boardRequest = 0
+
+    async refresh(mode: GameMode = this.boardMode): Promise<void> {
         if (!this.container) {
             return
         }
 
+        this.boardMode = mode
+        const request = ++this.boardRequest
+        this.container.replaceChildren(this.title())
         try {
-            const response = await fetch(`${apiBase}/scores`, { headers: { Accept: 'application/json' } })
+            const response = await fetch(`${apiBase}/scores?mode=${mode}`, { headers: { Accept: 'application/json' } })
             if (!response.ok) {
                 throw new Error('Leaderboard unavailable')
             }
             const data = await response.json() as ScoresResponse
-            this.renderScores(data.scores)
+            if (request === this.boardRequest) this.renderScores(data.scores)
         } catch {
-            this.renderUnavailable()
+            if (request === this.boardRequest) this.renderUnavailable()
         }
     }
 
@@ -161,7 +169,7 @@ export default class GlobalLeaderboard {
     private title() {
         const title = document.createElement('h2')
         title.id = 'global-scores-title'
-        title.textContent = 'High scores'
+        title.textContent = this.boardMode === 'kid' ? 'Kid Mode high scores' : 'High scores'
         return title
     }
 }

@@ -40,6 +40,7 @@ type score struct {
 }
 
 type sessionRequest struct {
+	Mode     string `json:"mode"`
 	Player   string `json:"player"`
 	Password string `json:"password"`
 }
@@ -176,12 +177,29 @@ func (s *server) health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *server) listScores(w http.ResponseWriter, _ *http.Request) {
+// Empty mode is Classic for clients and scores from before Kid Mode.
+func gameMode(value string) string {
+	switch value {
+	case "", "classic":
+		return "classic"
+	case "kid":
+		return "kid"
+	default:
+		return ""
+	}
+}
+
+func (s *server) listScores(w http.ResponseWriter, r *http.Request) {
+	mode := gameMode(r.URL.Query().Get("mode"))
+	if mode == "" {
+		writeError(w, http.StatusBadRequest, "Choose a valid game mode.")
+		return
+	}
 	rows, err := s.db.Query(`
 		SELECT player, score, created_at FROM scores
-		WHERE LOWER(TRIM(player)) <> LOWER(?)
+		WHERE mode = ? AND LOWER(TRIM(player)) <> LOWER(?)
 		ORDER BY score DESC, created_at ASC, id ASC LIMIT 10
-	`, s.adminName)
+	`, mode, s.adminName)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not load scores.")
 		return
@@ -256,6 +274,11 @@ func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	mode := gameMode(request.Mode)
+	if mode == "" {
+		writeError(w, http.StatusBadRequest, "Choose a valid game mode.")
+		return
+	}
 	principal, err := s.currentPrincipal(r)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not start the game.")
@@ -306,7 +329,7 @@ func (s *server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	_, err = s.db.ExecContext(r.Context(), `INSERT INTO sessions (id, player, created_at, expires_at, account_id, guest_session_hash) VALUES (?, ?, ?, ?, ?, ?)`, sessionID, player, now.UnixMilli(), now.Add(sessionLifetime).UnixMilli(), accountID, guestHash)
+	_, err = s.db.ExecContext(r.Context(), `INSERT INTO sessions (id, player, created_at, expires_at, account_id, guest_session_hash, mode) VALUES (?, ?, ?, ?, ?, ?, ?)`, sessionID, player, now.UnixMilli(), now.Add(sessionLifetime).UnixMilli(), accountID, guestHash, mode)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not start the game.")
 		return
@@ -340,7 +363,8 @@ func (s *server) createScore(w http.ResponseWriter, r *http.Request) {
 	var consumedAt sql.NullInt64
 	var accountID sql.NullInt64
 	var guestHash sql.NullString
-	err = tx.QueryRowContext(r.Context(), `SELECT player, expires_at, consumed_at, account_id, guest_session_hash FROM sessions WHERE id = ?`, request.SessionID).Scan(&player, &expiresAt, &consumedAt, &accountID, &guestHash)
+	var mode string
+	err = tx.QueryRowContext(r.Context(), `SELECT player, expires_at, consumed_at, account_id, guest_session_hash, mode FROM sessions WHERE id = ?`, request.SessionID).Scan(&player, &expiresAt, &consumedAt, &accountID, &guestHash, &mode)
 	if errors.Is(err, sql.ErrNoRows) || consumedAt.Valid || expiresAt < time.Now().UnixMilli() {
 		writeError(w, http.StatusBadRequest, "That game session has expired.")
 		return
@@ -350,7 +374,7 @@ func (s *server) createScore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now().UnixMilli()
-	result, err := tx.ExecContext(r.Context(), `INSERT INTO scores (player, score, created_at, account_id, guest_session_hash) VALUES (?, ?, ?, ?, ?)`, player, request.Score, now, accountID, guestHash)
+	result, err := tx.ExecContext(r.Context(), `INSERT INTO scores (player, score, created_at, account_id, guest_session_hash, mode) VALUES (?, ?, ?, ?, ?, ?)`, player, request.Score, now, accountID, guestHash, mode)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not submit that score.")
 		return
@@ -366,13 +390,13 @@ func (s *server) createScore(w http.ResponseWriter, r *http.Request) {
 	}
 	var higherScores int
 	includeAdmin := s.isAdmin(player)
-	if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM scores WHERE (? OR LOWER(TRIM(player)) <> LOWER(?)) AND score > ?`, includeAdmin, s.adminName, request.Score).Scan(&higherScores); err != nil {
+	if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM scores WHERE mode = ? AND (? OR LOWER(TRIM(player)) <> LOWER(?)) AND score > ?`, mode, includeAdmin, s.adminName, request.Score).Scan(&higherScores); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not calculate that rank.")
 		return
 	}
 	rank := higherScores + 1
 	var matchingScores int
-	if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM scores WHERE (? OR LOWER(TRIM(player)) <> LOWER(?)) AND score = ?`, includeAdmin, s.adminName, request.Score).Scan(&matchingScores); err != nil {
+	if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM scores WHERE mode = ? AND (? OR LOWER(TRIM(player)) <> LOWER(?)) AND score = ?`, mode, includeAdmin, s.adminName, request.Score).Scan(&matchingScores); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not calculate that rank.")
 		return
 	}
@@ -380,29 +404,29 @@ func (s *server) createScore(w http.ResponseWriter, r *http.Request) {
 	var position int
 	if err := tx.QueryRowContext(r.Context(), `
 		SELECT COUNT(*) FROM scores
-		WHERE (? OR LOWER(TRIM(player)) <> LOWER(?)) AND (score > ?
+		WHERE mode = ? AND (? OR LOWER(TRIM(player)) <> LOWER(?)) AND (score > ?
 			OR (score = ? AND created_at < ?)
 			OR (score = ? AND created_at = ? AND id < ?))
-	`, includeAdmin, s.adminName, request.Score, request.Score, now, request.Score, now, scoreID).Scan(&position); err != nil {
+	`, mode, includeAdmin, s.adminName, request.Score, request.Score, now, request.Score, now, scoreID).Scan(&position); err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not calculate that rank.")
 		return
 	}
-	above, err := scoreAtPosition(r.Context(), tx, position-1, includeAdmin, s.adminName)
+	above, err := scoreAtPosition(r.Context(), tx, position-1, mode, includeAdmin, s.adminName)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not calculate that rank.")
 		return
 	}
-	aboveNext, err := scoreAtPosition(r.Context(), tx, position-2, includeAdmin, s.adminName)
+	aboveNext, err := scoreAtPosition(r.Context(), tx, position-2, mode, includeAdmin, s.adminName)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not calculate that rank.")
 		return
 	}
-	below, err := scoreAtPosition(r.Context(), tx, position+1, includeAdmin, s.adminName)
+	below, err := scoreAtPosition(r.Context(), tx, position+1, mode, includeAdmin, s.adminName)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not calculate that rank.")
 		return
 	}
-	belowNext, err := scoreAtPosition(r.Context(), tx, position+2, includeAdmin, s.adminName)
+	belowNext, err := scoreAtPosition(r.Context(), tx, position+2, mode, includeAdmin, s.adminName)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not calculate that rank.")
 		return
@@ -423,24 +447,24 @@ func (s *server) createScore(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func scoreAtPosition(ctx context.Context, tx *sql.Tx, position int, includeAdmin bool, adminName string) (*rankedScore, error) {
+func scoreAtPosition(ctx context.Context, tx *sql.Tx, position int, mode string, includeAdmin bool, adminName string) (*rankedScore, error) {
 	if position < 0 {
 		return nil, nil
 	}
 	var item rankedScore
 	err := tx.QueryRowContext(ctx, `
 		SELECT player, score FROM scores
-		WHERE (? OR LOWER(TRIM(player)) <> LOWER(?))
+		WHERE mode = ? AND (? OR LOWER(TRIM(player)) <> LOWER(?))
 		ORDER BY score DESC, created_at ASC, id ASC
 		LIMIT 1 OFFSET ?
-	`, includeAdmin, adminName, position).Scan(&item.Player, &item.Score)
+	`, mode, includeAdmin, adminName, position).Scan(&item.Player, &item.Score)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scores WHERE (? OR LOWER(TRIM(player)) <> LOWER(?)) AND score > ?`, includeAdmin, adminName, item.Score).Scan(&item.Rank); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM scores WHERE mode = ? AND (? OR LOWER(TRIM(player)) <> LOWER(?)) AND score > ?`, mode, includeAdmin, adminName, item.Score).Scan(&item.Rank); err != nil {
 		return nil, err
 	}
 	item.Rank += 1

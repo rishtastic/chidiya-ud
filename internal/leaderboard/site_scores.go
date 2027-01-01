@@ -47,11 +47,16 @@ func (s *server) adminListScores(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) listBoard(w http.ResponseWriter, r *http.Request, admin, allowPrivate bool) {
+	mode := gameMode(r.URL.Query().Get("mode"))
+	if mode == "" {
+		writeError(w, http.StatusBadRequest, "Choose a valid game mode.")
+		return
+	}
 	search, page, includePrivate := boardQuery(r)
 	includePrivate = allowPrivate && includePrivate
 	const pageSize = 50
 	var total int
-	err := s.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM scores WHERE (? OR LOWER(TRIM(player)) <> LOWER(?)) AND INSTR(LOWER(player), LOWER(?)) > 0`, includePrivate, s.adminName, search).Scan(&total)
+	err := s.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM scores WHERE mode = ? AND (? OR LOWER(TRIM(player)) <> LOWER(?)) AND INSTR(LOWER(player), LOWER(?)) > 0`, mode, includePrivate, s.adminName, search).Scan(&total)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not load leaderboard.")
 		return
@@ -60,14 +65,14 @@ func (s *server) listBoard(w http.ResponseWriter, r *http.Request, admin, allowP
 		WITH ranked AS (
 			SELECT id, player, score, created_at, account_id,
 			RANK() OVER (ORDER BY score DESC) AS rank
-			FROM scores WHERE (? OR LOWER(TRIM(player)) <> LOWER(?))
+			FROM scores WHERE mode = ? AND (? OR LOWER(TRIM(player)) <> LOWER(?))
 		)
 		SELECT ranked.id, ranked.rank, ranked.player, ranked.score, ranked.created_at, ranked.account_id, COALESCE(accounts.username, '')
 		FROM ranked LEFT JOIN accounts ON accounts.id = ranked.account_id
 		WHERE INSTR(LOWER(ranked.player), LOWER(?)) > 0
 		ORDER BY ranked.score DESC, ranked.created_at ASC, ranked.id ASC
 		LIMIT ? OFFSET ?
-	`, includePrivate, s.adminName, search, pageSize, (page-1)*pageSize)
+	`, mode, includePrivate, s.adminName, search, pageSize, (page-1)*pageSize)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not load leaderboard.")
 		return

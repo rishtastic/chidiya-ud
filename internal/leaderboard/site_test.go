@@ -243,15 +243,24 @@ func TestAdminRolesItemsAndScoreVisibility(t *testing.T) {
 	if !bytes.Contains(public.Body.Bytes(), []byte("test glider")) {
 		t.Fatal("published item missing")
 	}
+	newItem["kidMode"] = true
 	newItem["canFly"] = false
 	updated := siteRequest(t, handler, http.MethodPut, apiPrefix+"/admin/items/"+idString(createdItem.ID)+"/draft", newItem, editorCookies, editorCSRF)
 	decodeSite[map[string]any](t, updated, http.StatusOK)
+	kidItems := siteRequest(t, handler, http.MethodGet, apiPrefix+"/items?mode=kid", nil, nil, "")
+	if bytes.Contains(kidItems.Body.Bytes(), []byte("test glider")) {
+		t.Fatal("draft Kid Mode selection became visible before publishing")
+	}
 	blocked := siteRequest(t, handler, http.MethodPost, apiPrefix+"/admin/items/"+idString(createdItem.ID)+"/publish", map[string]bool{"confirmAnswerChange": false}, editorCookies, editorCSRF)
 	if blocked.Code != http.StatusConflict {
 		t.Fatalf("answer change without confirmation = %d", blocked.Code)
 	}
 	approved := siteRequest(t, handler, http.MethodPost, apiPrefix+"/admin/items/"+idString(createdItem.ID)+"/publish", map[string]bool{"confirmAnswerChange": true}, editorCookies, editorCSRF)
 	decodeSite[map[string]any](t, approved, http.StatusOK)
+	kidItems = siteRequest(t, handler, http.MethodGet, apiPrefix+"/items?mode=kid", nil, nil, "")
+	if !bytes.Contains(kidItems.Body.Bytes(), []byte("test glider")) {
+		t.Fatal("published Kid Mode selection did not become visible")
+	}
 	newItem["explanation"] = strings.Repeat("उ", 1000)
 	longDraft := siteRequest(t, handler, http.MethodPut, apiPrefix+"/admin/items/"+idString(createdItem.ID)+"/draft", newItem, editorCookies, editorCSRF)
 	decodeSite[map[string]any](t, longDraft, http.StatusOK)

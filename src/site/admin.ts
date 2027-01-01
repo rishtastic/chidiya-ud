@@ -10,6 +10,7 @@ interface Item {
     canFly: boolean
     explanation: string
     active: boolean
+    kidMode?: boolean
     draft?: Item
 }
 interface Score {
@@ -40,11 +41,11 @@ const panels = {
     users: document.querySelector<HTMLElement>('#users-panel')!,
 }
 type Tab = keyof typeof panels
-type ItemColumn = 'item' | 'language' | 'answer' | 'status'
+type ItemColumn = 'item' | 'language' | 'answer' | 'status' | 'kidMode'
 type SortDirection = 'asc' | 'desc'
-const itemColumns: ItemColumn[] = ['item', 'language', 'answer', 'status']
-const itemColumnLabels: Record<ItemColumn, string> = { item: 'Item', language: 'Language', answer: 'Answer', status: 'Status' }
-const itemFilters: Record<ItemColumn, Set<string> | null> = { item: null, language: null, answer: null, status: null }
+const itemColumns: ItemColumn[] = ['item', 'language', 'answer', 'status', 'kidMode']
+const itemColumnLabels: Record<ItemColumn, string> = { item: 'Item', language: 'Language', answer: 'Answer', status: 'Status', kidMode: 'Kid Mode' }
+const itemFilters: Record<ItemColumn, Set<string> | null> = { item: null, language: null, answer: null, status: null, kidMode: null }
 const itemCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 let activeTab: Tab = 'items'
 let allItems: Item[] = []
@@ -52,6 +53,7 @@ let selectedItem: Item | null = null
 let itemSort: { column: ItemColumn; direction: SortDirection } | null = null
 let openItemFilter: HTMLElement | null = null
 let scorePage = 1
+let scoreLoadVersion = 0
 let userPage = 1
 let includePrivate = false
 
@@ -119,6 +121,7 @@ function buildItemsPanel(): void {
                 <label class="check-label"><input id="edit-can-fly" type="checkbox" /> Can fly</label>
                 <label for="edit-explanation">Explanation shown after a loss</label><textarea id="edit-explanation" maxlength="1000" rows="5"></textarea>
                 <label class="check-label"><input id="edit-active" type="checkbox" checked /> Live in the game after publishing</label>
+                <label class="check-label"><input id="edit-kid-mode" type="checkbox" /> Include in Kid Mode after publishing</label>
                 <label id="answer-confirm-label" class="check-label" hidden><input id="answer-confirm" type="checkbox" /> I confirm this changes the flying answer</label>
                 <p id="item-error" class="field-error" role="alert"></p>
                 <div class="editor-actions"><button id="save-draft" type="submit">Save draft</button><button id="publish-item" type="button">Publish</button></div>
@@ -161,6 +164,7 @@ function itemValue(item: Item, column: ItemColumn): string {
     const visible = item.draft ?? item
     if (column === 'item') return visible.name
     if (column === 'language') return visible.language === 'english' ? 'English' : 'Hindi'
+    if (column === 'kidMode') return item.kidMode ? 'Included' : 'Excluded'
     if (column === 'answer') return visible.canFly ? 'Can fly' : 'Cannot fly'
     return `${item.active ? 'Live' : 'Not live'}${item.draft ? ' · Draft' : ''}`
 }
@@ -295,6 +299,7 @@ function renderItemRows(): void {
         cell(row, itemValue(item, 'language'))
         cell(row, itemValue(item, 'answer'))
         cell(row, itemValue(item, 'status'))
+        cell(row, itemValue(item, 'kidMode'))
     }
 }
 
@@ -308,6 +313,7 @@ function selectItem(item: Item | null): void {
     panels.items.querySelector<HTMLInputElement>('#edit-can-fly')!.checked = data?.canFly ?? false
     panels.items.querySelector<HTMLTextAreaElement>('#edit-explanation')!.value = data?.explanation ?? ''
     panels.items.querySelector<HTMLInputElement>('#edit-active')!.checked = data?.active ?? true
+    panels.items.querySelector<HTMLInputElement>('#edit-kid-mode')!.checked = data?.kidMode ?? false
     panels.items.querySelector<HTMLInputElement>('#answer-confirm')!.checked = false
     panels.items.querySelector<HTMLElement>('#item-error')!.textContent = ''
     updateAnswerConfirmation()
@@ -329,6 +335,7 @@ async function saveDraft(): Promise<number | null> {
         canFly: panels.items.querySelector<HTMLInputElement>('#edit-can-fly')!.checked,
         explanation: panels.items.querySelector<HTMLTextAreaElement>('#edit-explanation')!.value.trim(),
         active: panels.items.querySelector<HTMLInputElement>('#edit-active')!.checked,
+        kidMode: panels.items.querySelector<HTMLInputElement>('#edit-kid-mode')!.checked,
     }
     try {
         let id = selectedItem?.id
@@ -348,11 +355,12 @@ async function saveDraft(): Promise<number | null> {
 function buildScoresPanel(): void {
     panels.scores.innerHTML = `
         <div class="panel-heading"><h2>Scores</h2></div>
-        <div class="filter-row"><label for="score-search">Search names</label><input id="score-search" type="search" /><label class="check-label"><input id="include-private" type="checkbox" /> Include private scores</label></div>
+        <div class="filter-row"><label for="score-mode">Mode</label><select id="score-mode"><option value="classic">Classic</option><option value="kid">Kid Mode</option></select><label for="score-search">Search names</label><input id="score-search" type="search" /><label class="check-label"><input id="include-private" type="checkbox" /> Include private scores</label></div>
         <p id="score-count" class="data-status"></p>
         <div class="table-scroll"><table class="data-table"><thead><tr><th>Rank</th><th>Player</th><th>Score</th><th>Date</th><th>Account</th><th>Action</th></tr></thead><tbody id="admin-score-rows"></tbody></table></div>
         <nav class="pager" aria-label="Score pages"><button id="score-previous" type="button">Previous</button><span id="score-page"></span><button id="score-next" type="button">Next</button></nav>
     `
+    panels.scores.querySelector('#score-mode')!.addEventListener('change', () => { scorePage = 1; void loadScores() })
     const search = panels.scores.querySelector<HTMLInputElement>('#score-search')!
     let debounce: number | undefined
     search.addEventListener('input', () => { clearTimeout(debounce); debounce = window.setTimeout(() => { scorePage = 1; void loadScores() }, 250) })
@@ -368,11 +376,15 @@ function buildScoresPanel(): void {
 async function loadScores(): Promise<void> {
     if (!panels.scores.querySelector('#admin-score-rows')) buildScoresPanel()
     const search = panels.scores.querySelector<HTMLInputElement>('#score-search')!.value.trim()
-    const params = new URLSearchParams({ page: String(scorePage), search, includePrivate: String(includePrivate) })
+    const version = ++scoreLoadVersion
+    const mode = panels.scores.querySelector<HTMLSelectElement>('#score-mode')!.value
+    const rows = panels.scores.querySelector<HTMLTableSectionElement>('#admin-score-rows')!
+    rows.replaceChildren()
+    panels.scores.querySelector<HTMLElement>('#score-count')!.textContent = 'Loading scores...'
+    const params = new URLSearchParams({ mode, page: String(scorePage), search, includePrivate: String(includePrivate) })
     try {
         const result = await request<{ scores: Score[]; total: number; pageSize: number }>(`/admin/scores?${params}`)
-        const rows = panels.scores.querySelector<HTMLTableSectionElement>('#admin-score-rows')!
-        rows.replaceChildren()
+        if (version !== scoreLoadVersion) return
         for (const score of result.scores) {
             const row = rows.insertRow()
             cell(row, `#${score.rank}`)
@@ -391,7 +403,11 @@ async function loadScores(): Promise<void> {
         panels.scores.querySelector<HTMLElement>('#score-page')!.textContent = `Page ${scorePage} of ${Math.max(1, Math.ceil(result.total / result.pageSize))}`
         panels.scores.querySelector<HTMLButtonElement>('#score-previous')!.disabled = scorePage === 1
         panels.scores.querySelector<HTMLButtonElement>('#score-next')!.disabled = scorePage * result.pageSize >= result.total
-    } catch (cause) { setStatus(errorMessage(cause)) }
+    } catch (cause) {
+        if (version !== scoreLoadVersion) return
+        panels.scores.querySelector<HTMLElement>('#score-count')!.textContent = 'Could not load scores.'
+        setStatus(errorMessage(cause))
+    }
 }
 
 async function reverseClaim(score: Score): Promise<void> {

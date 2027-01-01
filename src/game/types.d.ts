@@ -5,6 +5,8 @@ export interface Candidate {
     explanation?: string
 }
 
+export type GameMode = 'classic' | 'kid'
+
 export interface HighScore {
     score: number
     time: number
