@@ -43,6 +43,9 @@ func (input *itemInput) validate() error {
 	if input.Language != "english" && input.Language != "hindi" {
 		return errors.New("Choose English or Hindi.")
 	}
+	if input.Language != "english" {
+		input.KidMode = false
+	}
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 80 {
 		return errors.New("Item name must be 1-80 characters.")
 	}
@@ -61,7 +64,7 @@ func (s *server) listPublishedItems(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Choose a valid game mode.")
 		return
 	}
-	rows, err := s.db.QueryContext(r.Context(), `SELECT id, language, name, spoken, can_fly, explanation FROM items WHERE active = 1 AND (? OR kid_mode = 1) ORDER BY sort_order, id`, mode == "classic")
+	rows, err := s.db.QueryContext(r.Context(), `SELECT id, language, name, spoken, can_fly, explanation FROM items WHERE active = 1 AND (? OR (language = 'english' AND kid_mode = 1)) ORDER BY sort_order, id`, mode == "classic")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Could not load items.")
 		return

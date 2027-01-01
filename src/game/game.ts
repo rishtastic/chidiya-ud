@@ -61,12 +61,8 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
 
     const prepareItemPool = async () => {
         const lists = websiteMode ? await loadPublishedItems(mode) : itemLists
-        if (websiteMode && mode === 'kid') {
-            const emptyLanguages = selectedLanguages.filter((language) => lists[language].length === 0)
-            if (emptyLanguages.length) {
-                const names = emptyLanguages.map((language) => language === 'english' ? 'English' : 'Hindi')
-                throw new Error(`No Kid Mode items are published for ${names.join(' or ')} yet. Choose an available language or play Classic.`)
-            }
+        if (websiteMode && mode === 'kid' && lists.english.length === 0) {
+            throw new Error('No English items are published for Kid Mode yet. Try Master Mode.')
         }
         itemPool = selectedLanguages.flatMap((language) => lists[language])
         if (itemPool.length === 0) throw new Error('No published items are available for those languages.')
@@ -96,14 +92,21 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
         if (websiteMode && currentAccount()) input.value = currentAccount()!.username
 
         if (websiteMode) {
+            const languages = form.querySelector<HTMLFieldSetElement>('fieldset.language-picker')
+            const updateLanguagePicker = () => {
+                if (!languages) return
+                languages.hidden = selectedMode === 'kid'
+                languages.disabled = languages.hidden
+            }
             const picker = document.createElement('fieldset')
             picker.className = 'language-picker'
             picker.innerHTML = `
                 <legend>Game mode</legend>
-                <label><input type="radio" name="mode" value="classic" /> Classic</label>
+                <label><input type="radio" name="mode" value="classic" /> Master Mode</label>
                 <label><input type="radio" name="mode" value="kid" /> Kid Mode</label>
             `
-            form.querySelector('fieldset')?.before(picker)
+            languages?.before(picker)
+            updateLanguagePicker()
             picker.querySelector<HTMLInputElement>(`input[value="${selectedMode}"]`)!.checked = true
             picker.addEventListener('change', () => {
                 if (startButton.disabled) {
@@ -111,6 +114,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
                     return
                 }
                 selectedMode = new FormData(form).get('mode') === 'kid' ? 'kid' : 'classic'
+                updateLanguagePicker()
                 error.textContent = ''
                 void globalLeaderboard?.refresh(selectedMode)
             })
@@ -151,7 +155,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
                 input.focus()
                 return
             }
-            selectedLanguages = new FormData(form).getAll('language')
+            selectedLanguages = selectedMode === 'kid' ? ['english'] : new FormData(form).getAll('language')
                 .filter((value): value is keyof typeof itemLists => typeof value === 'string' && Object.hasOwn(itemLists, value))
             if (selectedLanguages.length === 0) {
                 error.textContent = 'Choose at least one item language.'

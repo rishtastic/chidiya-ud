@@ -121,7 +121,7 @@ function buildItemsPanel(): void {
                 <label class="check-label"><input id="edit-can-fly" type="checkbox" /> Can fly</label>
                 <label for="edit-explanation">Explanation shown after a loss</label><textarea id="edit-explanation" maxlength="1000" rows="5"></textarea>
                 <label class="check-label"><input id="edit-active" type="checkbox" checked /> Live in the game after publishing</label>
-                <label class="check-label"><input id="edit-kid-mode" type="checkbox" /> Include in Kid Mode after publishing</label>
+                <label class="check-label"><input id="edit-kid-mode" type="checkbox" /> Include in Kid Mode (English only)</label>
                 <label id="answer-confirm-label" class="check-label" hidden><input id="answer-confirm" type="checkbox" /> I confirm this changes the flying answer</label>
                 <p id="item-error" class="field-error" role="alert"></p>
                 <div class="editor-actions"><button id="save-draft" type="submit">Save draft</button><button id="publish-item" type="button">Publish</button></div>
@@ -134,6 +134,7 @@ function buildItemsPanel(): void {
     panels.items.querySelectorAll<HTMLButtonElement>('.item-filter-trigger').forEach((trigger) => {
         trigger.addEventListener('click', () => showItemFilter(trigger, trigger.dataset.filter as ItemColumn))
     })
+    panels.items.querySelector('#edit-language')?.addEventListener('change', updateKidModeOption)
     panels.items.querySelector('#edit-can-fly')?.addEventListener('change', updateAnswerConfirmation)
     panels.items.querySelector<HTMLFormElement>('#item-form')!.addEventListener('submit', (event) => { event.preventDefault(); void saveDraft() })
     panels.items.querySelector('#publish-item')?.addEventListener('click', async () => {
@@ -314,10 +315,17 @@ function selectItem(item: Item | null): void {
     panels.items.querySelector<HTMLTextAreaElement>('#edit-explanation')!.value = data?.explanation ?? ''
     panels.items.querySelector<HTMLInputElement>('#edit-active')!.checked = data?.active ?? true
     panels.items.querySelector<HTMLInputElement>('#edit-kid-mode')!.checked = data?.kidMode ?? false
+    updateKidModeOption()
     panels.items.querySelector<HTMLInputElement>('#answer-confirm')!.checked = false
     panels.items.querySelector<HTMLElement>('#item-error')!.textContent = ''
     updateAnswerConfirmation()
     renderItemRows()
+}
+
+function updateKidModeOption(): void {
+    const language = panels.items.querySelector<HTMLSelectElement>('#edit-language')!
+    const option = panels.items.querySelector<HTMLInputElement>('#edit-kid-mode')!
+    option.disabled = language.value !== 'english'
 }
 
 function updateAnswerConfirmation(): void {
@@ -335,7 +343,7 @@ async function saveDraft(): Promise<number | null> {
         canFly: panels.items.querySelector<HTMLInputElement>('#edit-can-fly')!.checked,
         explanation: panels.items.querySelector<HTMLTextAreaElement>('#edit-explanation')!.value.trim(),
         active: panels.items.querySelector<HTMLInputElement>('#edit-active')!.checked,
-        kidMode: panels.items.querySelector<HTMLInputElement>('#edit-kid-mode')!.checked,
+        kidMode: panels.items.querySelector<HTMLInputElement>('#edit-kid-mode:enabled')?.checked ?? false,
     }
     try {
         let id = selectedItem?.id
@@ -355,7 +363,7 @@ async function saveDraft(): Promise<number | null> {
 function buildScoresPanel(): void {
     panels.scores.innerHTML = `
         <div class="panel-heading"><h2>Scores</h2></div>
-        <div class="filter-row"><label for="score-mode">Mode</label><select id="score-mode"><option value="classic">Classic</option><option value="kid">Kid Mode</option></select><label for="score-search">Search names</label><input id="score-search" type="search" /><label class="check-label"><input id="include-private" type="checkbox" /> Include private scores</label></div>
+        <div class="filter-row"><label for="score-mode">Mode</label><select id="score-mode"><option value="classic">Master Mode</option><option value="kid">Kid Mode</option></select><label for="score-search">Search names</label><input id="score-search" type="search" /><label class="check-label"><input id="include-private" type="checkbox" /> Include private scores</label></div>
         <p id="score-count" class="data-status"></p>
         <div class="table-scroll"><table class="data-table"><thead><tr><th>Rank</th><th>Player</th><th>Score</th><th>Date</th><th>Account</th><th>Action</th></tr></thead><tbody id="admin-score-rows"></tbody></table></div>
         <nav class="pager" aria-label="Score pages"><button id="score-previous" type="button">Previous</button><span id="score-page"></span><button id="score-next" type="button">Next</button></nav>

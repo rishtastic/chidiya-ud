@@ -169,7 +169,7 @@ export default class GlobalLeaderboard {
     private title() {
         const title = document.createElement('h2')
         title.id = 'global-scores-title'
-        title.textContent = this.boardMode === 'kid' ? 'Kid Mode high scores' : 'High scores'
+        title.textContent = this.boardMode === 'kid' ? 'Kid Mode high scores' : 'Master Mode high scores'
         return title
     }
 }

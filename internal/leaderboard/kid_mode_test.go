@@ -41,7 +41,11 @@ func TestKidModeUsesOnlyPublishedOptInItems(t *testing.T) {
 	if _, err := db.Exec(`UPDATE items SET kid_mode = 1, active = (id = 1) WHERE id IN (1, 2)`); err != nil {
 		t.Fatal(err)
 	}
-	if len(readKidItems().Items) != 1 {
-		t.Fatal("Kid Mode should return only the live opted-in item")
+	if _, err := db.Exec(`UPDATE items SET kid_mode = 1 WHERE language = 'hindi'`); err != nil {
+		t.Fatal(err)
+	}
+	items := readKidItems().Items
+	if len(items) != 1 || items[0].Language != "english" {
+		t.Fatal("Kid Mode should return only live, opted-in English items")
 	}
 }
