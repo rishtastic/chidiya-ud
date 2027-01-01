@@ -13,7 +13,6 @@ const leaderboard = import.meta.env.MODE === 'pages'
     ? new LocalLeaderboard(document.querySelector<HTMLElement>('#global-scoreboard'))
     : new GlobalLeaderboard(document.querySelector<HTMLElement>('#global-scoreboard'))
 Game(document.querySelector<HTMLDivElement>('#game'), leaderboard)
-void leaderboard.refresh()
 
 const controlsDialog = document.querySelector<HTMLDialogElement>('#controls-dialog')
 

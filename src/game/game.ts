@@ -31,7 +31,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
     let state: ScreenState = 'ready'
     let playerName = ''
     let mode: GameMode = 'classic'
-    let selectedMode: GameMode = 'classic'
+    let selectedMode: GameMode = websiteMode ? 'kid' : 'classic'
     let itemPool: Candidate[] = []
     let selectedLanguages: Array<keyof typeof itemLists> = []
     let guestRound = false
@@ -724,6 +724,7 @@ function Game(game: HTMLDivElement | null, globalLeaderboard?: Leaderboard) {
         }
     })
     renderReady()
+    void globalLeaderboard?.refresh(selectedMode)
 }
 
 export default Game
