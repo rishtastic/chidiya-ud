@@ -2,6 +2,8 @@ package leaderboard_test
 
 import (
 	"net/http"
+
+	"github.com/rishtastic/chidiya-ud/internal/leaderboard"
 	"testing"
 )
 
@@ -35,8 +37,31 @@ func TestKidModeUsesOnlyPublishedOptInItems(t *testing.T) {
 	readKidItems := func() seededItems {
 		return decodeSite[seededItems](t, siteRequest(t, handler, http.MethodGet, apiPrefix+"/items?mode=kid", nil, nil, ""), http.StatusOK)
 	}
+	want := map[string]bool{
+		"crow": true, "eagle": true, "sparrow": true, "pigeon": true,
+		"kite": true, "rocket": true, "airplane": true, "balloon": true,
+		"dog": false, "cat": false, "panda": false, "car": false,
+		"bus": false, "train": false, "ball": false, "book": false,
+	}
+	items := readKidItems().Items
+	if len(items) != len(want) {
+		t.Fatalf("got %d starter items, want %d", len(items), len(want))
+	}
+	for _, item := range items {
+		canFly, ok := want[item.Name]
+		if !ok || item.Language != "english" || item.CanFly != canFly {
+			t.Fatalf("unexpected starter item: %+v", item)
+		}
+		delete(want, item.Name)
+	}
+	if _, err := db.Exec(`UPDATE items SET kid_mode = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := leaderboard.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
 	if len(readKidItems().Items) != 0 {
-		t.Fatal("Kid Mode should start empty")
+		t.Fatal("restarting restored items an editor removed from Kid Mode")
 	}
 	if _, err := db.Exec(`UPDATE items SET kid_mode = 1, active = (id = 1) WHERE id IN (1, 2)`); err != nil {
 		t.Fatal(err)
@@ -44,7 +69,7 @@ func TestKidModeUsesOnlyPublishedOptInItems(t *testing.T) {
 	if _, err := db.Exec(`UPDATE items SET kid_mode = 1 WHERE language = 'hindi'`); err != nil {
 		t.Fatal(err)
 	}
-	items := readKidItems().Items
+	items = readKidItems().Items
 	if len(items) != 1 || items[0].Language != "english" {
 		t.Fatal("Kid Mode should return only live, opted-in English items")
 	}

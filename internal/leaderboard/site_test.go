@@ -58,8 +58,8 @@ func TestPublishedItemsAreSeededWithoutChangingAnswers(t *testing.T) {
 	handler, db := newTestServerWithDB(t)
 	response := siteRequest(t, handler, http.MethodGet, apiPrefix+"/items", nil, nil, "")
 	result := decodeSite[seededItems](t, response, http.StatusOK)
-	if len(result.Items) != 200 {
-		t.Fatalf("seeded item count = %d, want 200", len(result.Items))
+	if len(result.Items) != 204 {
+		t.Fatalf("seeded item count = %d, want 204", len(result.Items))
 	}
 	for _, item := range result.Items {
 		if item.Language == "english" && item.Name == "umbrella" && !item.CanFly {
@@ -67,13 +67,13 @@ func TestPublishedItemsAreSeededWithoutChangingAnswers(t *testing.T) {
 		}
 	}
 	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil || count != 200 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil || count != 204 {
 		t.Fatalf("item count = %d, err = %v", count, err)
 	}
 	if err := leaderboard.Migrate(db); err != nil {
 		t.Fatalf("second migration: %v", err)
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil || count != 200 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil || count != 204 {
 		t.Fatalf("items duplicated by migration: %d, %v", count, err)
 	}
 }
@@ -107,7 +107,7 @@ func TestMigrationPreservesExistingScores(t *testing.T) {
 	if err := db.QueryRow(`SELECT score FROM scores WHERE player='Legacy'`).Scan(&score); err != nil || score != 12 {
 		t.Fatalf("legacy score = %d, err = %v", score, err)
 	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&items); err != nil || items != 200 {
+	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&items); err != nil || items != 204 {
 		t.Fatalf("seeded items = %d, err = %v", items, err)
 	}
 }

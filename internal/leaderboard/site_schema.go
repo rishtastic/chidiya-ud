@@ -120,6 +120,13 @@ func migrateSite(db *sql.DB) error {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS scores_mode_ranking ON scores(mode, score DESC, created_at ASC); CREATE INDEX IF NOT EXISTS scores_account ON scores(account_id); CREATE INDEX IF NOT EXISTS scores_guest ON scores(guest_session_hash)`); err != nil {
 		return err
 	}
+	if err := seedItems(db); err != nil {
+		return err
+	}
+	return seedKidMode(db)
+}
+
+func seedItems(db *sql.DB) error {
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil || count != 0 {
 		return err
